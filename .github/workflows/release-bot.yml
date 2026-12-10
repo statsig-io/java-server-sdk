@@ -10,7 +10,7 @@ on:
 jobs:
   run:
     if: startsWith(github.head_ref, 'releases/') || github.event_name == 'release'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: statsig-io/statsig-publish-sdk-action@6b92bb069d0edb7e1f8bc7caa1e57e67409551b0 # v2.0.0
         with:
