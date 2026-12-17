@@ -52,8 +52,8 @@ class StatsigErrorBoundaryUsage {
                 dispatcher = object : Dispatcher() {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         if (request.path == "/v1/sdk_exception") {
-                            sdkExceptionWaiter.countDown()
                             requests.add(request)
+                            sdkExceptionWaiter.countDown()
                         }
                         onRequestWaiter.countDown()
                         return MockResponse().setResponseCode(200).setBody("{}")
@@ -82,7 +82,10 @@ class StatsigErrorBoundaryUsage {
 
         if (shouldInitialize) {
             runBlocking {
-                statsig.initialize("secret-key", StatsigOptions(disableDiagnostics = true, api = server.url("/v1").toString()))
+                // Exercise the evaluator instead of returning early on an empty store.
+                val specs = requireNotNull(javaClass.getResource("/download_config_specs.json")).readText()
+                val options = StatsigOptions(disableDiagnostics = true, api = server.url("/v1").toString(), bootstrapValues = specs)
+                statsig.initialize("secret-key", options)
             }
         }
 
@@ -93,6 +96,7 @@ class StatsigErrorBoundaryUsage {
     internal fun beforeEach() {
         throwOnDownloadConfigSpecs = false
         onRequestWaiter = CountDownLatch(1)
+        sdkExceptionWaiter = CountDownLatch(1)
         requests.clear()
     }
 
@@ -102,7 +106,7 @@ class StatsigErrorBoundaryUsage {
         throwOnDownloadConfigSpecs = true
 
         runBlocking {
-            statsig.initialize("secret-key", StatsigOptions(disableDiagnostics = true))
+            statsig.initialize("secret-key", StatsigOptions(disableDiagnostics = true, api = server.url("/v1").toString()))
         }
 
         assert(sdkExceptionWaiter.await(1, TimeUnit.SECONDS))
@@ -112,6 +116,7 @@ class StatsigErrorBoundaryUsage {
     fun testErrorsWithCheckGate() = runBlocking {
         val statsig = getStatsigInstance()
         statsig.checkGate(user, "a_gate")
+        org.junit.Assert.assertTrue(sdkExceptionWaiter.await(5, TimeUnit.SECONDS))
         assertEquals(1, requests.size)
     }
 
@@ -126,6 +131,7 @@ class StatsigErrorBoundaryUsage {
     fun testErrorsWithGetExperiment() = runBlocking {
         val statsig = getStatsigInstance()
         statsig.getExperiment(user, "an_experiment")
+        org.junit.Assert.assertTrue(sdkExceptionWaiter.await(5, TimeUnit.SECONDS))
         assertEquals(1, requests.size)
     }
 
@@ -133,6 +139,7 @@ class StatsigErrorBoundaryUsage {
     fun testErrorsWithGetExperimentInLayerForUser() = runBlocking {
         val statsig = getStatsigInstance()
         statsig.getExperimentInLayerForUser(user, "a_layer")
+        org.junit.Assert.assertTrue(sdkExceptionWaiter.await(5, TimeUnit.SECONDS))
         assertEquals(1, requests.size)
     }
 

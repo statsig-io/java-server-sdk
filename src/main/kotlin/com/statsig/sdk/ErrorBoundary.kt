@@ -46,6 +46,39 @@ internal class ErrorBoundary(private val apiKey: String, private val options: St
         return uri.toString()
     }
 
+    // A URL path segment can mix literal characters and percent escapes.
+    private val encodedComponent by lazy {
+        val pattern = apiKey.codePoints().toArray().joinToString("") { code ->
+            val literal = String(Character.toChars(code))
+            val escaped = literal.toByteArray(StandardCharsets.UTF_8).joinToString("") { "%%%02X".format(it) }
+            val space = if (literal == " ") "|[+]" else ""
+            "(?:${Regex.escape(literal)}|$escaped$space)"
+        }
+        Regex(pattern, RegexOption.IGNORE_CASE)
+    }
+
+    internal fun redact(value: String): String {
+        if (apiKey.isEmpty()) return redactCredentialPaths(value)
+        val encoded = URLEncoder.encode(apiKey, StandardCharsets.UTF_8.toString())
+        val jsonEncoded = Gson().toJson(apiKey).removeSurrounding("\"")
+        var result = value.replace(apiKey, "[REDACTED]")
+        result = result.replace(jsonEncoded, "[REDACTED]")
+        for (variant in listOf(encoded, encoded.replace("+", "%20"))) {
+            result = result.replace(Regex(Regex.escape(variant), RegexOption.IGNORE_CASE), "[REDACTED]")
+        }
+        if ('%' in result) {
+            result = encodedComponent.replace(result, "[REDACTED]")
+        }
+        return redactCredentialPaths(result)
+    }
+
+    private fun redactCredentialPaths(value: String): String = value.replace(
+        Regex("(/download_config_specs/)[^/?\\s\"']+", RegexOption.IGNORE_CASE),
+    ) { match ->
+        val suffix = if (match.value.endsWith(".json")) ".json" else ""
+        "${match.groupValues[1]}[REDACTED]$suffix"
+    }
+
     private fun getNoopExceptionHandler(): CoroutineExceptionHandler {
         return CoroutineExceptionHandler { _, _ ->
             // No-op
@@ -88,8 +121,8 @@ internal class ErrorBoundary(private val apiKey: String, private val options: St
                 }
                 seen.add(ex.javaClass.name)
 
-                val info = ex.stackTraceToString()
-                options.customLogger.debug("Statsig Caught Exception: $tag: ${ex.javaClass.name}\n $info ")
+                val info = redact(ex.stackTraceToString())
+                options.customLogger.debug(redact("Statsig Caught Exception: $tag: ${ex.javaClass.name}\n $info "))
 
                 var safeInfo = URLEncoder.encode(info, StandardCharsets.UTF_8.toString())
                 if (safeInfo.length > maxInfoLength) {

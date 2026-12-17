@@ -324,7 +324,9 @@ private class StatsigServerImpl() :
         } catch (e: Throwable) {
             // noop swallow and let other part handle error
             options.customLogger.warn("[StatsigServer] Failed to setup sdk")
-            options.customLogger.warn("[StatsigServer] " + e.stackTraceToString())
+            if (::errorBoundary.isInitialized) {
+                options.customLogger.warn("[StatsigServer] " + errorBoundary.redact(e.stackTraceToString()))
+            }
         }
     }
 
