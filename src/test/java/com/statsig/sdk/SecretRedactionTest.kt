@@ -119,8 +119,28 @@ class SecretRedactionTest {
         assertFalse(body.contains(encodedKey))
         assertFalse(body.contains(URLEncoder.encode(reportKey, "UTF-8")))
         assertEquals(reportKey, request.getHeader("STATSIG-API-KEY"))
-        assertNotNull(com.google.gson.Gson().fromJson(body, Map::class.java))
+        val report = com.google.gson.Gson().fromJson(body, com.google.gson.JsonObject::class.java)
+        assertEquals("failure [REDACTED]", report.getAsJsonObject("extra")["detail"].asString)
         server.shutdown()
+    }
+
+    @Test
+    fun exceptionReportOmitsNonObjectExtras() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        try {
+            boundary.uri = server.url("/v1/sdk_exception").toUri()
+            for (value in listOf("https://example.test/$key", "42", "[1,2]", "null", "")) {
+                server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(202))
+                boundary.logException("test", IOException("failure"), extraInfo = value, bypassDedupe = true)
+                val request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)
+                assertNotNull(request)
+                val body = com.google.gson.Gson().fromJson(request!!.body.readUtf8(), com.google.gson.JsonObject::class.java)
+                assertFalse(body.has("extra"))
+                assertEquals("test", body["tag"].asString)
+            }
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

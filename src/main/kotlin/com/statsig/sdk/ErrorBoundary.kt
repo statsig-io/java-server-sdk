@@ -163,12 +163,15 @@ internal class ErrorBoundary(private val apiKey: String, private val options: St
                     add("statsigMetadata", redactJson(gson.fromJson(statsigMetadata.asJson(), com.google.gson.JsonElement::class.java)))
                     addProperty("configName", redact(configName.toString()))
                     add("statsigOptions", redactJson(gson.toJsonTree(options.getLoggingCopy())))
+                    // The exception endpoint rejects the entire report if extra is not an object.
                     val extra = try {
-                        if (extraInfo == null) com.google.gson.JsonNull.INSTANCE else gson.fromJson(extraInfo, com.google.gson.JsonElement::class.java)
+                        gson.fromJson(extraInfo, com.google.gson.JsonElement::class.java)
                     } catch (_: com.google.gson.JsonParseException) {
-                        com.google.gson.JsonPrimitive(extraInfo)
+                        null
                     }
-                    add("extra", redactJson(extra))
+                    if (extra?.isJsonObject == true) {
+                        add("extra", redactJson(extra))
+                    }
                 }
                 val body = gson.toJson(bodyFields)
                 val req =
