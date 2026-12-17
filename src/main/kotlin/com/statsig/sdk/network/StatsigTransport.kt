@@ -18,6 +18,8 @@ internal class StatsigTransport(
     private val sdkConfig: SDKConfigs,
     private val backoffMultiplier: Int = BACKOFF_MULTIPLIER,
 ) {
+    internal fun diagnosticJson(value: Any): String = errorBoundary.diagnosticJson(value)
+
     private val externalHttpClient: OkHttpClient = OkHttpClient.Builder().build()
     private var diagnostics: Diagnostics? = null
 

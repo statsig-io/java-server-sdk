@@ -72,11 +72,41 @@ internal class ErrorBoundary(private val apiKey: String, private val options: St
         return redactCredentialPaths(result)
     }
 
+    internal fun diagnosticJson(value: Any): String {
+        val gson = Utils.getGson()
+        return gson.toJson(redactJson(gson.toJsonTree(value)))
+    }
+
+    private fun redactJson(value: com.google.gson.JsonElement): com.google.gson.JsonElement = when {
+        value.isJsonObject -> com.google.gson.JsonObject().also { result ->
+            value.asJsonObject.entrySet().forEach { (key, child) -> result.add(redact(key), redactJson(child)) }
+        }
+        value.isJsonArray -> com.google.gson.JsonArray().also { result ->
+            value.asJsonArray.forEach { result.add(redactJson(it)) }
+        }
+        value.isJsonPrimitive && value.asJsonPrimitive.isString -> com.google.gson.JsonPrimitive(redact(value.asString))
+        else -> value.deepCopy()
+    }
+
     private fun redactCredentialPaths(value: String): String = value.replace(
         Regex("(/download_config_specs/)[^/?\\s\"']+", RegexOption.IGNORE_CASE),
     ) { match ->
         val suffix = if (match.value.endsWith(".json")) ".json" else ""
         "${match.groupValues[1]}[REDACTED]$suffix"
+    }
+
+    private fun encodeReportInfo(info: String): String {
+        val encoded = URLEncoder.encode(info, StandardCharsets.UTF_8.toString())
+        if (encoded.length <= maxInfoLength) return encoded
+
+        // Keep complete %HH escapes and back up if the first excluded byte
+        // is a UTF-8 continuation byte (0x80 through 0xBF).
+        val escape = encoded.lastIndexOf('%', maxInfoLength - 1)
+        var end = if (escape > maxInfoLength - 3) escape else maxInfoLength
+        while (end >= 3 && encoded[end] == '%' && encoded[end + 1] in "89AB") {
+            end -= 3
+        }
+        return encoded.substring(0, end)
     }
 
     private fun getNoopExceptionHandler(): CoroutineExceptionHandler {
@@ -124,21 +154,26 @@ internal class ErrorBoundary(private val apiKey: String, private val options: St
                 val info = redact(ex.stackTraceToString())
                 options.customLogger.debug(redact("Statsig Caught Exception: $tag: ${ex.javaClass.name}\n $info "))
 
-                var safeInfo = URLEncoder.encode(info, StandardCharsets.UTF_8.toString())
-                if (safeInfo.length > maxInfoLength) {
-                    safeInfo = safeInfo.substring(0, maxInfoLength)
+                val safeInfo = encodeReportInfo(info)
+                val gson = Gson()
+                val bodyFields = com.google.gson.JsonObject().apply {
+                    addProperty("tag", redact(tag))
+                    addProperty("exception", redact(ex.javaClass.name))
+                    addProperty("info", safeInfo)
+                    add("statsigMetadata", redactJson(gson.fromJson(statsigMetadata.asJson(), com.google.gson.JsonElement::class.java)))
+                    addProperty("configName", redact(configName.toString()))
+                    add("statsigOptions", redactJson(gson.toJsonTree(options.getLoggingCopy())))
+                    // The exception endpoint rejects the entire report if extra is not an object.
+                    val extra = try {
+                        gson.fromJson(extraInfo, com.google.gson.JsonElement::class.java)
+                    } catch (_: com.google.gson.JsonParseException) {
+                        null
+                    }
+                    if (extra?.isJsonObject == true) {
+                        add("extra", redactJson(extra))
+                    }
                 }
-                val optionsCopy = Gson().toJson(options.getLoggingCopy())
-                val body = """{
-                "tag": "$tag",
-                "exception": "${ex.javaClass.name}",
-                "info": "$safeInfo",
-                "statsigMetadata": ${statsigMetadata.asJson()},
-                "configName": "$configName",
-                "statsigOptions": $optionsCopy,
-                "extra": $extraInfo
-            }
-                """.trimIndent()
+                val body = gson.toJson(bodyFields)
                 val req =
                     Request.Builder()
                         .url(getUrl())

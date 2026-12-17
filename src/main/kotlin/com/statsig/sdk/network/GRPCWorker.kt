@@ -48,7 +48,7 @@ internal class GRPCWorker(
                 KeyType.DOWNLOAD_CONFIG_SPECS,
                 NetworkProtocol.GRPC,
                 false,
-                e.message,
+                e.message?.let { errorBoundary.redact(it) },
                 null,
             )
             logger.warn("An status exception was received from forward proxy: ${errorBoundary.redact(e.toString())}")
