@@ -200,7 +200,7 @@ internal class GRPCWebsocketWorker(
             streamingFallback?.startBackup(dcsFlowBacker)
         }
         if (shouldRetry) {
-            logger.warn("grpcWebSocket: connection error: $throwable")
+            logger.warn(errorBoundary.redact("grpcWebSocket: connection error: $throwable"))
             errorBoundary.logException("grpcWebSocket: connection error", throwable ?: Exception("connection closed"))
             streamConfigSpecWithBackoff()
             connected = false

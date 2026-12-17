@@ -69,6 +69,42 @@ class GRPCTest {
     }
 
     @Test
+    fun streamingErrorDoesNotLogServerKey() {
+        val key = "secret-stream-key"
+        val warnings = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val recorded = java.util.concurrent.CountDownLatch(1)
+        val logger = object : LoggerInterface {
+            override fun error(message: String) {}
+            override fun warn(message: String) { warnings.add(message); recorded.countDown() }
+            override fun info(message: String) {}
+            override fun debug(message: String) {}
+            override fun setLogLevel(level: LogLevel) {}
+        }
+        val options = StatsigOptions().apply { customLogger = logger; localMode = true }
+        val service = object : StatsigForwardProxyGrpc.StatsigForwardProxyImplBase() {
+            override fun streamConfigSpec(request: ConfigSpecRequest?, responseObserver: StreamObserver<ConfigSpecResponse>?) {
+                responseObserver?.onError(io.grpc.Status.UNAVAILABLE.withDescription("proxy rejected $key").asRuntimeException())
+            }
+        }
+        grpcServerRule.serviceRegistry.addService(service)
+        val scope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.Job())
+        val boundary = ErrorBoundary(key, options, StatsigMetadata())
+        val worker = GRPCWebsocketWorker(key, options, scope, boundary, ForwardProxyConfig("proxy:8000", NetworkProtocol.GRPC_WEBSOCKET, retryBackoffBaseMs = 60000, authenticationMode = AuthenticationMode.DISABLED))
+        val stubField = GRPCWebsocketWorker::class.java.getDeclaredField("stub")
+        stubField.isAccessible = true
+        stubField.set(worker, StatsigForwardProxyGrpc.newStub(grpcServerRule.channel))
+        try {
+            worker.initializeFlows()
+            org.junit.Assert.assertTrue(recorded.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            org.junit.Assert.assertTrue(warnings.any { it.contains("proxy rejected") })
+            org.junit.Assert.assertFalse(warnings.any { it.contains(key) })
+        } finally {
+            worker.shutdown()
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    @Test
     fun testTLSConfigurationError() = runBlocking {
         setupGRPC(ConfigSpecResponse.newBuilder().setSpec("spec-1").setLastUpdated(123).build())
         val options = StatsigOptions()

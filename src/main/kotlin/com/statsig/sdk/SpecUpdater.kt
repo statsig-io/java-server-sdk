@@ -193,7 +193,7 @@ internal class SpecUpdater(
             return Pair(gson.fromJson(specs, APIDownloadedConfigs::class.java), null)
         } catch (e: JsonSyntaxException) {
             errorBoundary.logException("parseConfigSpecs", e)
-            logger.error("[StatsigSpecUpdater] An exception was caught when parsing config specs:  $e")
+            logger.error("[StatsigSpecUpdater] An exception was caught when parsing config specs:  ${errorBoundary.redact(e.toString())}")
             return Pair(null, FailureDetails(FailureReason.PARSE_RESPONSE_ERROR, exception = e))
         }
     }
@@ -214,7 +214,7 @@ internal class SpecUpdater(
             return Pair(configs, null)
         } catch (e: Exception) {
             errorBoundary.logException("downloadConfigSpecs", e)
-            logger.warn("[StatsigSpecUpdater] An exception was caught:  $e")
+            logger.warn("[StatsigSpecUpdater] An exception was caught:  ${errorBoundary.redact(e.toString())}")
             return Pair(null, FailureDetails(FailureReason.PARSE_RESPONSE_ERROR, exception = e))
         }
     }
@@ -227,7 +227,7 @@ internal class SpecUpdater(
             return gson.fromJson<Map<String, IDList>>(lists)
         } catch (e: JsonSyntaxException) {
             errorBoundary.logException("parseIDLists", e)
-            logger.warn("[StatsigSpecUpdater] An exception was caught when parsing ID lists:  $e")
+            logger.warn("[StatsigSpecUpdater] An exception was caught when parsing ID lists:  ${errorBoundary.redact(e.toString())}")
         }
         return null
     }

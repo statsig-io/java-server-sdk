@@ -39,7 +39,7 @@ internal class HTTPHelper(
         headers: Map<String, String> = emptyMap(),
     ): Pair<Response?, Exception?> {
         val diagnosticsKey = diagnostics?.getDiagnosticKeyFromURL(url)
-        val urlForLogging = getUrlForLogging(url)
+        val urlForLogging = errorBoundary.redact(url)
         try {
             val request = Request.Builder()
                 .url(url)
@@ -60,7 +60,7 @@ internal class HTTPHelper(
             logger.info("[StatsigHTTPHelper] Received response with status code: ${response.code} and with URL: $urlForLogging")
             return Pair(response, null)
         } catch (e: Exception) {
-            logger.warn("[StatsigHTTPHelper] An exception was caught: $e when hitting $urlForLogging")
+            logger.warn("[StatsigHTTPHelper] An exception was caught: ${errorBoundary.redact(e.toString())} when hitting $urlForLogging")
             if (e is JsonParseException) {
                 errorBoundary.logException(
                     "postImpl",
@@ -70,20 +70,6 @@ internal class HTTPHelper(
             }
             diagnostics?.endNetworkRequestDiagnostics(diagnosticsKey, NetworkProtocol.HTTP, false, e.message, null)
             return Pair(null, e)
-        }
-    }
-
-    private fun getUrlForLogging(
-        url: String,
-    ): String {
-        return url.replace(Regex("/download_config_specs/([^/]+)\\.json")) { matchResult ->
-            val secretKey = matchResult.groupValues[1]
-            val maskedKey = if (secretKey.length > 13) {
-                "${secretKey.take(13)}****"
-            } else {
-                "REDACTED"
-            }
-            "/download_config_specs/$maskedKey.json"
         }
     }
 

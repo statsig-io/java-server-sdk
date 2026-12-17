@@ -56,7 +56,7 @@ internal class SpecStore(
                 this.initTime = if (specUpdater.lastUpdateTime == 0L) -1 else specUpdater.lastUpdateTime
                 this.syncIdListsFromNetwork(specUpdater.updateIDLists())
             } catch (e: Throwable) {
-                logger.warn("Failed to initialize spec store " + e.stackTraceToString())
+                logger.warn("Failed to initialize spec store " + errorBoundary.redact(e.stackTraceToString()))
             }
             specUpdater.startListening()
 

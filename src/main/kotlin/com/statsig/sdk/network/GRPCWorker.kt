@@ -51,7 +51,7 @@ internal class GRPCWorker(
                 e.message,
                 null,
             )
-            logger.warn("An status exception was received from forward proxy: $e")
+            logger.warn("An status exception was received from forward proxy: ${errorBoundary.redact(e.toString())}")
             return Pair(null, FailureDetails(FailureReason.CONFIG_SPECS_NETWORK_ERROR, exception = e))
         }
     }
