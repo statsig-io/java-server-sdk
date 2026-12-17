@@ -68,7 +68,7 @@ internal class HTTPHelper(
                     extraInfo = urlForLogging
                 )
             }
-            diagnostics?.endNetworkRequestDiagnostics(diagnosticsKey, NetworkProtocol.HTTP, false, e.message, null)
+            diagnostics?.endNetworkRequestDiagnostics(diagnosticsKey, NetworkProtocol.HTTP, false, e.message?.let { errorBoundary.redact(it) }, null)
             return Pair(null, e)
         }
     }

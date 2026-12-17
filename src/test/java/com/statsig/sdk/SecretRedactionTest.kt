@@ -70,4 +70,66 @@ class SecretRedactionTest {
         assertFalse(result.contains("unknown"))
         assertTrue(result.contains("status 503"))
     }
+
+    @Test
+    fun exceptionReportRedactsJsonEscapedKeysAndPreservesAuthHeader() {
+        val reportKey = "secret-quote\"=+"
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(202))
+        val reportOptions = StatsigOptions().apply { api = "https://example.test/$reportKey" }
+        val reportBoundary = ErrorBoundary(reportKey, reportOptions, StatsigMetadata())
+        reportBoundary.uri = server.url("/v1/sdk_exception").toUri()
+        val extra = com.google.gson.Gson().toJson(mapOf("detail" to "failure $reportKey"))
+        reportBoundary.logException("test", IOException("failure $reportKey", IOException("cause $reportKey")), extraInfo = extra)
+        val request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertNotNull(request)
+        val body = request!!.body.readUtf8()
+        val encodedKey = com.google.gson.Gson().toJson(reportKey).removeSurrounding("\"")
+        assertFalse(body.contains(reportKey))
+        assertFalse(body.contains(encodedKey))
+        assertFalse(body.contains(URLEncoder.encode(reportKey, "UTF-8")))
+        assertEquals(reportKey, request.getHeader("STATSIG-API-KEY"))
+        assertNotNull(com.google.gson.Gson().fromJson(body, Map::class.java))
+        server.shutdown()
+    }
+
+    @Test
+    fun shortKeyDoesNotCorruptExceptionReportSchema() {
+        val shortKey = "x"
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(202))
+        val reportBoundary = ErrorBoundary(shortKey, StatsigOptions(), StatsigMetadata())
+        reportBoundary.uri = server.url("/v1/sdk_exception").toUri()
+        reportBoundary.logException("test", IOException("error $shortKey"))
+        val request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertNotNull(request)
+        val body = com.google.gson.Gson().fromJson(request!!.body.readUtf8(), com.google.gson.JsonObject::class.java)
+        assertTrue(body.has("exception"))
+        assertTrue(body.has("statsigMetadata"))
+        assertTrue(body.has("statsigOptions"))
+        assertFalse(java.net.URLDecoder.decode(body["info"].asString, "UTF-8").contains("error $shortKey"))
+        assertEquals(shortKey, request.getHeader("STATSIG-API-KEY"))
+        server.shutdown()
+    }
+
+    @Test
+    fun truncatesReportInfoAtACompleteUtf8Character() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(202))
+        try {
+            boundary.uri = server.url("/v1/sdk_exception").toUri()
+            val error = IOException("€".repeat(500))
+            boundary.logException("test", error)
+            val request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertNotNull(request)
+            val body = com.google.gson.Gson().fromJson(request!!.body.readUtf8(), com.google.gson.JsonObject::class.java)
+            val info = body["info"].asString
+            assertTrue(info.length in 2992..3000)
+            val decoded = java.net.URLDecoder.decode(info, "UTF-8")
+            assertTrue(error.toString().startsWith(decoded))
+            assertTrue(decoded.endsWith("€"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }

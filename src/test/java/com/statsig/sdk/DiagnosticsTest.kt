@@ -72,6 +72,33 @@ class DiagnosticsTest {
     }
 
     @Test
+    fun sanitizesDiagnosticOptionsAndRegion() = runBlocking {
+        setupWebServer(downloadConfigSpecsResponse)
+        val token = "secret-test-region"
+        val endpoint = server.url("/%73ecret-test-region/v1")
+        val messages = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        options.customLogger = object : LoggerInterface by options.customLogger {
+            override fun info(message: String) { messages.add(message) }
+        }
+        options.apiForDownloadConfigSpecs = endpoint.toString()
+        driver.initializeAsync(token, options).get()
+        driver.shutdown()
+        val request = server.takeRequest(5, TimeUnit.SECONDS)
+        Assert.assertEquals(token, request!!.requestUrl!!.pathSegments.first())
+        Assert.assertTrue(messages.any { it.contains("[REDACTED]") })
+        Assert.assertFalse(messages.any { it.contains("%73ecret") || it.contains(token) })
+        val event = TestUtil.captureEvents(eventLogInputCompletable, false).first { it.eventName == DIAGNOSTICS_EVENT }
+        val metadata = event.eventMetadata!!
+        for (field in listOf("markers", "statsigOptions")) {
+            val json = metadata.getValue(field)
+            Assert.assertFalse(json.contains(token))
+            Assert.assertFalse(json.contains("%73ecret"))
+            Assert.assertTrue(json.contains("[REDACTED]"))
+            Assert.assertNotNull(gson.fromJson(json, Any::class.java))
+        }
+    }
+
+    @Test
     fun testCoreAPI() = runBlocking {
         val downloadConfigSpecsResponseWithSampling = StringBuilder(downloadConfigSpecsResponse).insert(downloadConfigSpecsResponse.length - 2, ",\n \"diagnostics\": {\"initialize\": \"0\", \"api_call\": \"10000\"}").toString()
         setupWebServer(downloadConfigSpecsResponseWithSampling)
@@ -253,8 +280,8 @@ class DiagnosticsTest {
     fun testContextBeingClear() = runBlocking {
         val countdown = CountDownLatch(2)
         setupWebServer(downloadConfigSpecsResponse, countdown)
-        options.rulesetsSyncIntervalMs = 500
-        options.idListsSyncIntervalMs = 500
+        options.rulesetsSyncIntervalMs = 60000
+        options.idListsSyncIntervalMs = 60000
         driver.initializeAsync("secret-testcase", options).get()
         val diagnostics = getDiagnostics()
         driver.checkGate(StatsigUser("testUser"), "always_on_gate")
@@ -265,8 +292,9 @@ class DiagnosticsTest {
         assert(diagnostics.markers[ContextType.API_CALL]!!.size == 0) // Ensure api call markers are cleared
         assert(diagnostics.markers[ContextType.GET_CLIENT_INITIALIZE_RESPONSE]!!.size == 0) // Ensure api call markers are cleared
         assert(diagnostics.markers[ContextType.INITIALIZE]!!.size == 0) // Ensure initialize markers are cleared
-        // Wait for config sync happen
-        val a = countdown.await(1000, TimeUnit.SECONDS)
+        // Wait for a completed sync, not just the arrival of the network request.
+        driver.syncConfigSpecs().get(10, TimeUnit.SECONDS)
+        Assert.assertEquals(0L, countdown.count)
         driver.shutdown()
         // Ensure config sync markers are cleared
         assert((diagnostics.markers[ContextType.CONFIG_SYNC]?.size ?: 0) == 0)
@@ -426,6 +454,7 @@ class DiagnosticsTest {
                     if ("/v1/download_config_specs" in request.path!!) {
                         dcsCountDown?.countDown()
                         return MockResponse().setResponseCode(200)
+                            .setHeader("x-statsig-region", if (request.requestUrl!!.pathSegments.first() == "secret-test-region") "secret-test-region" else "us")
                             .setBody(downLoadConfigResponse)
                     }
                     if ("/v1/log_event" in request.path!!) {
