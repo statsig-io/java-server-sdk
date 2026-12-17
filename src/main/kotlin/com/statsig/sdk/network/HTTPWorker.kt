@@ -239,7 +239,7 @@ internal class HTTPWorker(
         )
 
         if (exception != null) {
-            logger.warn("[StatsigHTTPWorker] Exception while getting ID lists from CDN: ${exception.message}")
+            logger.warn("[StatsigHTTPWorker] Exception while getting ID lists from CDN: ${exception.message?.let { errorBoundary.redact(it) }}")
             return null
         }
 

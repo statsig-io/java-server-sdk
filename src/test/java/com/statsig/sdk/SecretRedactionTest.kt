@@ -19,6 +19,36 @@ class SecretRedactionTest {
     private val boundary = ErrorBoundary(key, options, StatsigMetadata())
 
     @Test
+    fun cdnTimeoutRedactsHelperAndWorkerWarnings() {
+        val token = "secret-test-timeout"
+        val metadata = StatsigMetadata()
+        val errorBoundary = ErrorBoundary(token, options, metadata)
+        val worker = com.statsig.sdk.network.HTTPWorker(
+            token, options, metadata, errorBoundary, SDKConfigs(),
+            httpHelper = com.statsig.sdk.network.HTTPHelper(options, errorBoundary)
+        )
+        // Simulate a client that includes the request URL in the timeout message.
+        val field = worker.javaClass.getDeclaredField("httpClient").apply { isAccessible = true }
+        val client = field.get(worker) as okhttp3.OkHttpClient
+        var requestedUrl = ""
+        val timeoutClient = client.newBuilder().addInterceptor { chain ->
+            requestedUrl = chain.request().url.toString()
+            throw java.net.SocketTimeoutException("timeout at $requestedUrl")
+        }.build()
+        field.set(worker, timeoutClient)
+        try {
+            assertNull(kotlinx.coroutines.runBlocking { worker.getIDLists() })
+            assertTrue(requestedUrl.endsWith("/get_id_lists/$token.json"))
+            for (source in listOf("StatsigHTTPHelper", "StatsigHTTPWorker")) {
+                assertTrue(messages.any { it.contains(source) && it.contains("timeout") && it.contains("[REDACTED]") })
+            }
+            assertFalse(messages.any { it.contains(token) })
+        } finally {
+            worker.shutdown()
+        }
+    }
+
+    @Test
     fun startupWarningsRedactProxyAddress() {
         val token = "secret-test-proxy"
         options.endpointProxyConfigs = mapOf(
